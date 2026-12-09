@@ -1,0 +1,11 @@
+mediapipe>=0.10.32,<0.11
+# MediaPipe also requires contrib: install only one package providing cv2.
+opencv-contrib-python>=4.10,<5
+numpy>=1.26,<3
+pandas>=2.2,<4
+scipy>=1.13,<2
+plotly>=6,<7
+streamlit>=1.68,<2
+Pillow>=10.4,<13
+bleak>=1.1,<4
+pytest>=8,<10
