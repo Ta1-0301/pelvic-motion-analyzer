@@ -19,7 +19,73 @@ py -3.11 -m venv .venv
 
 既存の `.venv` があれば作成を省略できます。Chrome / Edge 等で `http://127.0.0.1:8501` を開き、終了は PowerShell で `Ctrl+C` です。ポート競合時は末尾に `--server.port 8502` を追加してください。
 
-`--download-model` は [Google 公式 Lite モデル](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) を `models/pose_landmarker_lite.task` に保存します。オフラインの場合は別途入手してここへ配置します。通常の測定時はモデルもデータも外部へ自動送信・取得しません。[Pose Landmarker Tasks API](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/python) の `IMAGE` モードを静止画に、`VIDEO` モードを動画に使います。
+`--download-model` は [Google 公式 Lite モデル](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) を `models/pose_landmarker_lite.task` に保存します。オフラインの場合は別途入手してここへ配置します。従来の MediaPipe 測定では外部通信は不要です。追加の RTMPose / MotionBERT は初回に重みを取得します。被験者の動画を推論サービスへ送信しません。[Pose Landmarker Tasks API](https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker/python) の `IMAGE` モードを静止画に、`VIDEO` モードを動画に使います。
+
+## 2Dモデル切替・モデル比較・3D骨格解析
+
+従来の「動画と測定」の既定は MediaPipe のままです。追加機能は **ローカルの短い側面動画**で使います。まず「プロジェクト管理」で匿名セッションを作成してください。デモと研究用動画はセッションも分け、動画の由来を選びます。**精度未検証**。N/A/P は自然・前傾意識・後傾意識という指示であり、実測した骨盤角度ではありません。
+
+### 2D の追加セットアップ（CPU）
+
+上の `requirements.txt` に加えて、RTMPose を使う場合だけ実行します。既に導入した場合はインストール不要です。
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-rtm.txt
+.\.venv\Scripts\python.exe -m pip install --no-deps --target .rtm-lib rtmlib==0.0.16
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+[rtmlib](https://github.com/Tau-J/rtmlib) 0.0.16 は OpenCV の2種類の配布物を要求するため、`cv2` が競合しないよう本体だけを `.rtm-lib/` に置きます。`BodyWithFeet` の YOLOX 検出器と RTMPose HALPE26 を ONNX Runtime で実行します。初回はモードごとに公式重みを取得（標準キャッシュ `~/.cache/rtmlib`）。取得に失敗した場合はネット接続、プロキシ、空き容量を確認してください。CPU 版の確認環境は ONNX Runtime 1.32.0、tqdm 4.70.2、動画エンコードは imageio-ffmpeg 0.8.2。GPU は未検証です。別のアプリ環境で CPU 版の代わりに [onnxruntime-gpu と対応する CUDA/cuDNN](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) を使用してください。両版を混在させないでください。CUDA プロバイダーがある場合にのみ候補を表示し、両 ONNX セッションの初期化も確認します。失敗時は CPU を選び直します。
+
+### 動画の解析・精度確認・再描画
+
+1. **動画と測定** → 姿勢推定モデル。MediaPipe Pose で「共通フォーム指標・解析動画」をオン、または RTMPose（Lightweight / **Balanced** / Performance）を選択します。両方を同時に動かす場合は **モデル比較** を開きます。従来の静止姿勢比較・基準画像登録・重心動態解析・マーカー判定の計算は切り替えません。
+2. 三脚で水平固定し、ランナー1人を頭から足まで大きく写します。カメラ側の身体左右、**元動画上**の進行方向、入力が鏡像かを設定します。登録済み基準の代表画像も同じ撮影条件なら選択可。保存時の別モデルの数値は流用せず、各エンジンで画像を再推論します。RTMPose は人物が0人または複数なら棄却し、別人への乗り換えを避けます。MediaPipe は単一姿勢の VIDEO 追跡です。どちらも人物同一性は保証できません。
+3. 条件と MP4 / MOV を指定し、開始と区間長を設定（既定5秒、最大30秒、`[開始, 終了)`）。「この動画を他のモデルタブでも使う」で同じセッションの「直近の共通入力」から再利用できます。共有するのは動画のみです。別タブで条件・区間・由来・鏡像を再確認してください。**2D 推論実行** → 数値・グラフ・フレーム確認。条件やモデルの変更後は再実行が必要です。表示変更だけなら推論しません。
+4. **手動参照を設定**し、区間内フレーム、左右の肩・腰・膝・足首を選び、元画像上をクリックして「参照点を登録」。複数フレーム・関節を登録できます。Pixel Error は手動点とのユークリッド距離、Normalized Error はその値を元画像対角長で割った比。Mean Error は推定できた登録点だけの平均、Missing Detection Rate は登録点のうち欠測した割合です。手動点自体にも誤差があります。未登録の場合のモデル間距離や平均絶対差は**一致度**であり、精度の優劣ではありません。
+5. 骨格・腰中点・軌跡（直近約1秒）・角度・数値パネルを設定。**H.264 動画も生成** → **モデル別 CSV・設定を保存**。再起動後は同じセッション・条件・モデル構成と同一ファイルで **保存済み CSV から再描画** を選択。保存時の区間と数値を使い、再推論せず `replay2d-…/` に新規保存します。元動画の SHA-256 が異なれば拒否します。
+
+### 共通指標と欠測の読み方
+
+- 両モデルへ同じデコード画像、0始まりの元 `frame_id`、先頭からの `timestamp_ms` を渡します。原則は相対 PTS。時刻取得不能時の公称 FPS 代用は警告・記録します。単一動画の **2D 解析・モデル比較は可変 FPS（VFR）に対応**します。時刻が単調増加する場合、Pixel 9 などの動画は変換せずに入力できます。時刻の一部欠損・逆行は拒否します。N/A/P 3本の同時比較・3D は引き続き固定 FPS（CFR）が必要です。変換する場合は元を残し、全モデルで同じコピーを使用してください。変換後の ID・時刻はコピー基準です。元動画プレビューは秒単位、フレーム確認と動画出力はフレーム単位です。
+- 共通座標は元画像の左上原点、右・下が正、px。鏡像は推論前に戻し、表示用 `x_px` は元画像に戻します。生 `x,y` は推論画像上の MediaPipe 正規化値または RTMPose px で混用しません。MediaPipe の VIDEO world landmarks は別列であり、絶対位置の実測ではありません。
+- 共通14点は左右の肩・肘・手首・腰・膝・足首・踵。左のインデックスは順に MediaPipe `11,13,15,23,25,27,29`、HALPE26 `5,7,9,11,13,15,24`、右は各 +1。足先の FOOT_INDEX と母趾・小趾は同一視しません。MediaPipe の `min(visibility,presence)` と RTMPose の score は異なる尺度です。既定下限 0.50、範囲外・非有限・低信頼は指標ごとに除外します。`missing_rate` は共通点が1つもないフレームの割合、`missing_joint_rate` は全フレーム×共通14点中の欠測率。各指標の有効数と `paired.csv` の両方有効な数も見てください。処理時間は各フレームのエンジン呼出し時間で、モデル読込、動画のデコードや描画は含みません。
+- `s` は右進行 +1、左進行 −1。体幹は `atan2(s × (肩x−腰x), 腰y−肩y)`（前方が正、°）、股関節と膝は肩−腰−膝、腰−膝−足首の2D内角（伸展側180°）。腰の位置は `s × (腰x−足首x) / (大腿長+下腿長)`。同じ側の投影長を使い、基準との差は比の差×100。**旧解析の足部中点基準とは別指標**で、足先定義の違いを避けるための足首基準です。
+- Hip Midpoint は左右腰の中点。高さは画像高−中点y、`hip_rise_px` は最初の有効高さとの差、区間上下動は有効高さの最大−最小（px、平滑化・補間なし、周期振幅とは異なる）。全身 COM ではありません。希望時に MediaPipe のみ既存の de Leva 14部位モデルで COM 座標を追加します。手・足先定義が異なる HALPE26 に代用せず、COM 同士を比較しません。重心や骨盤前後傾、消費エネルギーを腰中点から推測しません。
+
+### 3D 専用環境の準備（Windows x64 / Python 3.10 / CPU）
+
+**`.venv` には入れないでください。** 2D アプリは以下の作業なしで起動できます。既に `.venv-3d` が構築されている場合は再作成不要です。Python 3.10 x64 を別途用意し、順番に実行します。
+
+```powershell
+py -3.10 -m venv .venv-3d
+.\.venv-3d\Scripts\python.exe -m pip install --upgrade pip "setuptools<81" wheel
+.\.venv-3d\Scripts\python.exe -m pip install --no-build-isolation -r requirements-3d.txt
+.\.venv-3d\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+実行確認構成：Python 3.10.22、torch 2.0.1 / torchvision 0.15.2、MMCV 2.1.0（OpenMMLab CPU wheel）、MMEngine 0.10.7、MMPose 1.3.2、MMDetection 3.3.0、NumPy 1.26.4。`--no-build-isolation` は chumpy のためです。MMCV の wheel が見つからなければ Python の版・アーキテクチャ・配布元への接続を確認し、既存環境を上書きしないでください。別の専用 Python は起動前に `$env:PELVI_3D_PYTHON='C:\…\python.exe'` で指定できます。CUDA は別の互換環境が必要で動作未検証。子プロセスで `torch.cuda.is_available()` を確認します。
+
+### 3D骨格解析の使い方と限界
+
+1. **3D骨格解析** → 条件・動画を選択。まず **5秒・CPU**（各条件600フレーム以内）で **3D 推論実行**。初回に `download.openmmlab.com` から2つの重みを `models/motionbert/` に取得、`src/motion_worker.py` の SHA-256 と照合します。独立ジョブで進捗を表示、キャンセル可能、30分でタイムアウト。メモリ不足時は短区間・CPU で再試行してください。3D 環境や重みがなくても 2D は動作します。
+2. Plotly のドラッグで回転、ホイールで拡大縮小、スライダーでフレーム指定。「再生」「停止」で確認します。**3D MP4 も生成** → **3D CSV・設定を保存**。動画はマウス操作後の角度ではなく正面・側面・背面・斜めから選んだ固定視点です。正面は撮影カメラ基準で、身体正面ではありません。ブラウザーの再生速度は端末依存です。
+3. [MMPose MotionBERT](https://github.com/open-mmlab/mmpose/tree/v1.3.2/configs/body_3d_keypoint/motionbert/h36m) の処理は rtmlib と独立です。全画面を1人の領域として RTMPose-s COCO17 → 公式 `convert_keypoint_definition` で H36M17 → `MotionBERTLabel` に画像幅・高さを渡して正規化 → DSTFormer FT 243frm H36M。HALPE26 を直接入力しません。1.3.2 の簡易関数はダミー教師配列が1フレーム固定のため、公式設定の `Compose` と `test_step` に時間長を合わせたダミー教師配列を渡します。連続した有効区間を最大243フレームずつ処理し、欠損をまたいだ補間はしません。区間境界で不連続が生じ得ます。
+4. 両腰を含む8点以上が画像内かつ score ≥ 0.30 の場合のみ lifting します。これはフレーム単位の簡易ゲートで、個々の関節精度や人物の存在を証明しません。残りの低信頼点もモデル入力に含まれます。3D 出力の `valid` は有限な17点が出たことを示すだけです。欠測フレームも17行を保持し座標を空欄にします。モデル生出力 `(x,y,z)` から表示・CSV を `(x,z,−y)` に変換。X は画像右、Y は奥、Z は上、鏡像補正後のルート相対・モデル単位です。
+
+**AI-estimated 3D Pose** は単眼からの推定です。隠れた部位は AI 推定を含み、視点依存・奥行きの不確かさがあります。多視点の計測、実寸、絶対位置、骨盤前後傾、全身 COM の実測ではありません。全身を大きく写した1人の動画に限定してください。小さい人物や背景の人物に対する検出・追跡は保証しません。
+
+### N/A/P と発表用ファイル
+
+「N/A/P 別動画の同時比較」では別撮影の3本、同一速度・画角・向き・距離・解像度・FPS・時間区間を指定します。動画ハッシュの重複と時刻ずれ（2 ms 超）を拒否。2D は各モデル内の条件−N、3D は同じ尺度・軸・視点で横並びにします。**経過時間を揃えるだけで、走行周期の位相は同期しません。** 周期指標は既存の「重心動態解析」で別途確認します。
+
+- `data/output/session-…/models2d-…/`：`metadata.json`、`summary.csv`。条件別に `mediapipe/`・`rtmpose/` の `metrics.csv`・`landmarks.csv`・任意の `analysis.mp4`、`model_comparison.csv`、両モデル時の `paired.csv`、手動参照時の `manual.csv`・`errors.csv`。動画を選ぶと `original.mp4`（対象区間の再エンコード）、両モデル時の `comparison_2d.mp4`（元・MP・RT）。3条件時 `nap_mediapipe.mp4` / `nap_rtmpose.mp4`。
+- `data/output/session-…/motionbert-…/`：`metadata.json`、各条件の `worker_frames.json`（生 COCO17・3D）、`keypoints_3d.csv`。動画選択時 `skeleton_3d.mp4`、元動画と対比する `comparison_3d.mp4`、3条件時 `nap_motionbert.mp4`。
+- H.264 / yuv420p / 音声なし。3画面比較・3D は 1280×720、個別2Dパネルは 426×720。固定 FPS 動画は元 FPS で欠測フレームを省かず生成。可変 FPS や時刻ずれのある単一動画では、推論・CSV は選択した元フレームと時刻を全て保持します。MP4 のみ区間先頭フレームを起点に公称 FPS の各時刻に最も近い元フレームを選ぶため、重複・省略があり得ます。元映像と両モデルの表示には同じ対応表を使い、`metadata.json` の `trials.<条件>.plan.playback_indices` に `frames` 内の0始まりの位置を保存します。時刻の解析には MP4 ではなく CSV を使用してください。既存 CSV は変更せず、新規出力は別スキーマです。旧データのモデル名不明は `unknown`。元ファイルを変更・常時保存しないので、再現用には**元動画を別途保管**してください。出力動画や手動ラベルも研究データとして扱ってください。
+
+テストは `.\.venv\Scripts\python.exe -m pytest -q`。`tests/test_models.py` では合成座標・MP4、UI切替、欠測、CSV再描画、3D環境エラーなどを検査します。実際のモデル重みを使った動作確認とは別です。発表前には対象動画で関節の左右、手動参照とのずれ、欠測、同期、投影先での再生を確認してください。
 
 ## 重心動態解析（心拍なし）
 

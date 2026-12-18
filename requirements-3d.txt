@@ -1,0 +1,11 @@
+# Windows x64 / CPython 3.10 ONLY, dedicated .venv-3d. Bootstrap wheel first.
+--find-links https://download.openmmlab.com/mmcv/dist/cpu/torch2.0/index.html
+--only-binary mmcv
+torch==2.0.1
+torchvision==0.15.2
+mmcv==2.1.0
+mmengine==0.10.7
+numpy==1.26.4
+opencv-python==4.11.0.86
+mmdet==3.3.0
+mmpose==1.3.2

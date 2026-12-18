@@ -101,6 +101,9 @@ def measure_page(session):
         return
     st.write(f"被験者 **{session['participant_id']}** · {session['measurement_date']}")
     st.caption("ラベルは手動で割り当てます。N=Neutral、A=Anterior、P=Posterior。姿勢を自動判定しません。")
+    from src.model_tabs import measurement_options
+    if measurement_options(OUTPUT, session, staged_uploads):
+        return
     choice = st.radio("測定方法", ("A：N・A・Pを別動画で指定", "B：1本の動画内で3区間を指定"))
     separate = choice.startswith("A")
     labels = POSTURES if separate else ("all",)
@@ -210,6 +213,9 @@ def results_page(session):
                        key=f"run_select_{session['session_id']}_{runs[0].name}")
     saved = load_analysis(run)
     summary, frames, metadata = saved["summary"], saved["frames"], saved["metadata"]
+    model_info = metadata.get('model')
+    saved_model = model_info.get('name') if isinstance(model_info, dict) else model_info
+    st.caption(f"保存時のモデル: {saved_model or 'unknown'}")
     st.caption("代表値は各区間の有効な生値の中央値。腰の移動率は脚長基準の変化（%）であり、体幹角度（°）とは別です。")
     st.caption("MediaPipeのHIPはASIS・PSISではありません。この版では骨盤前傾角を測定・表示しません。")
     st.write(f"脚長基準 L: {metadata['reference_leg_length_px']:.2f} px（N画像相当）" if metadata.get("reference_leg_length_px") else "脚長基準 L: N/A")
@@ -260,9 +266,10 @@ def main():
     st.caption("側面姿勢・推定重心のN・A・P比較 · ローカル処理")
     legacy_hr = os.environ.get('PELVI_ENABLE_LEGACY_HR') == '1'
     labels = ('プロジェクト管理', '動画と測定', '比較結果', '基準姿勢との比較', '重心動態解析', NAP_TAB)
+    labels += ('モデル比較', '3D骨格解析')
     if legacy_hr:
         labels += ('心拍モニター', 'ランニングと心拍の同期')
-    project, measure, results, reference, com, nap, *heart_tabs = st.tabs(labels, key='workspace_tab', on_change='rerun')
+    project, measure, results, reference, com, nap, comparison, skeleton, *heart_tabs = st.tabs(labels, key='workspace_tab', on_change='rerun')
     try:
         with project:
             sessions = project_page()
@@ -298,6 +305,11 @@ def main():
         if nap.open:
             with nap:
                 nap_page(OUTPUT, active, DEFAULT_MODEL, staged_uploads)
+        for tab, kind in ((comparison, 'both'), (skeleton, '3d')):
+            if tab.open:
+                with tab:
+                    from src.model_tabs import workspace
+                    workspace(OUTPUT, active, staged_uploads, kind)
     except (OSError, ValueError, KeyError) as error:
         st.error(f"ローカルデータを読み込めません: {error}")
 

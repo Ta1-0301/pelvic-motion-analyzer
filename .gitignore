@@ -1,4 +1,7 @@
 .venv/
+.venv-3d/
+.rtm-lib/
+models/motionbert/
 __pycache__/
 *.py[cod]
 .pytest_cache/
